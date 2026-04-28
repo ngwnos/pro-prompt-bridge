@@ -75,7 +75,9 @@ test('requests include text attachments in the handoff and accept routed replies
   const handoffText = await fetch(`${baseUrl}${created.handoffUrl}`).then((response) => response.text());
   assert.match(handoffText, /BEGIN FILE: context.md/);
   assert.match(handoffText, /inline text block/);
+  assert.match(handoffText, /Include this exact line at the start of your response:/);
   assert.match(handoffText, /\[PROMPT_ROUTER_REPLY request_id=/);
+  assert.doesNotMatch(handoffText, /pasted back manually/);
 
   const replyResponse = await postJson(`${baseUrl}/api/replies`, {
     body: 'Answer is ready.',

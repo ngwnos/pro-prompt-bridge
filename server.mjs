@@ -658,9 +658,8 @@ function createStore(dataDir) {
     }
 
     lines.push('', 'Prompt:', request.prompt || '(no prompt)', '', 'Reply routing:');
-    lines.push('Start your response with this exact first line:');
+    lines.push('Include this exact line at the start of your response:');
     lines.push(request.routingMarker);
-    lines.push('If that line is missing, the reply can still be pasted back manually in the router.');
 
     if (request.files.length) {
       lines.push('', 'Attached context:');
