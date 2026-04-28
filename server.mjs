@@ -190,7 +190,7 @@ function getBearerToken(req) {
     return match[1].trim();
   }
 
-  const headerToken = req.headers['x-prompt-router-token'];
+  const headerToken = req.headers['x-pro-prompt-bridge-token'] || req.headers['x-prompt-router-token'];
   return Array.isArray(headerToken) ? headerToken[0] : headerToken || '';
 }
 
@@ -870,7 +870,7 @@ export function createServer(options = {}) {
 }
 
 export async function startServer(options = {}) {
-  const host = options.host || process.env.PROMPT_ROUTER_HOST || process.env.HOST || '0.0.0.0';
+  const host = options.host || process.env.PROMPT_ROUTER_HOST || process.env.HOST || '127.0.0.1';
   const port = Number(options.port ?? process.env.PROMPT_ROUTER_PORT ?? process.env.PORT ?? 4310);
   const { dataDir, server, store } = createServer(options);
 
@@ -887,6 +887,6 @@ export async function startServer(options = {}) {
 
 if (process.argv[1] === __filename) {
   const { host, port, dataDir } = await startServer();
-  console.log(`Prompt Router listening on http://${host}:${port}`);
+  console.log(`Pro Prompt Bridge listening on http://${host}:${port}`);
   console.log(`Data directory: ${dataDir}`);
 }

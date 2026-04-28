@@ -1,12 +1,14 @@
 {
-  "name": "prompt-router",
+  "name": "pro-prompt-bridge",
   "version": "0.1.0",
-  "description": "Local prompt handoff server for coding agents and browser-mediated replies.",
+  "description": "Local bridge for coding agents and browser-mediated GPT Pro replies.",
   "license": "MIT",
+  "private": true,
   "type": "module",
   "scripts": {
     "build": "vite build && node scripts/trim-built-assets.mjs",
-    "dev": "vite --host 0.0.0.0",
+    "clear-data": "node scripts/clear-data.mjs",
+    "dev": "vite --host 127.0.0.1",
     "start": "node server.mjs",
     "check": "npm run build && node --check server.mjs && node --check cli.mjs && node --test test/*.test.mjs"
   },

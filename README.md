@@ -1,6 +1,6 @@
-# Prompt Router
+# Pro Prompt Bridge
 
-Minimal local handoff server for coding agents and a browser user.
+Minimal local bridge between coding agents and browser-mediated GPT Pro replies.
 
 What it does:
 
@@ -21,12 +21,30 @@ npm start
 Open `http://127.0.0.1:4310`.
 
 The server stores runtime data in `./data` by default. Override with `PROMPT_ROUTER_DATA_DIR=/some/path`.
+To delete saved prompts, replies, and attachments, run `npm run clear-data`.
 
 The production server serves the static UI from `./public`. Frontend source lives in `./client/src`.
 
 For host-specific settings, copy `.env.example` to `.env.local` and edit it there. `.env.local` is ignored by git. Put public tunnel domains or other allowed hosts in `PROMPT_ROUTER_ALLOWED_HOSTS` and `VITE_ALLOWED_HOSTS`, not in tracked source files.
 
 If the server is reachable through a non-loopback host, set `PROMPT_ROUTER_ACCESS_TOKEN`. The browser UI stores that token locally and sends it as a bearer token for API calls. Same-origin browser access does not need CORS, so the API does not emit permissive CORS headers. Write endpoints reject non-JSON requests to avoid simple browser POSTs against a local loopback server.
+
+The server and dev UI bind to `127.0.0.1` by default. For a trusted LAN or tunnel, opt in explicitly:
+
+```bash
+PROMPT_ROUTER_HOST=0.0.0.0 npm start
+npm run dev -- --host 0.0.0.0
+```
+
+## Security Model
+
+This is a local single-user tool, not a hosted multi-user service.
+
+- Runtime prompt data lives in `./data` by default and is ignored by git.
+- Non-loopback API access requires both an allowed host and `PROMPT_ROUTER_ACCESS_TOKEN`.
+- The API intentionally avoids permissive CORS headers.
+- Server-side file path reads are disabled unless `PROMPT_ROUTER_ALLOW_FILE_PATHS=1`.
+- Use `npm run clear-data` when you want to remove saved prompt/reply history.
 
 ## Development
 
@@ -115,7 +133,7 @@ If GPT omits the line, the UI still works because the user can paste the respons
 ## Browser flow
 
 1. Agent posts a request.
-2. User opens the UI, selects the request, and clicks `Copy GPT handoff`.
+2. User opens the UI, selects the request, and clicks `Handoff`.
 3. User sends that handoff to GPT Pro.
 4. User pastes the reply into the inbox and submits it.
 5. Agent polls the request detail endpoint and reads the stored reply.

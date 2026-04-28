@@ -26,7 +26,8 @@ import {
 
 const ROUTING_REGEX = /\[PROMPT_ROUTER_REPLY\s+request_id=([A-Za-z0-9_-]+)\s*\]/;
 const REPLY_SOURCE = 'GPT-5.5 Pro';
-const ACCESS_TOKEN_KEY = 'prompt-router-access-token';
+const ACCESS_TOKEN_KEY = 'pro-prompt-bridge-access-token';
+const LEGACY_ACCESS_TOKEN_KEY = 'prompt-router-access-token';
 
 function authHeaders(accessToken) {
   return accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
@@ -508,8 +509,12 @@ export function App() {
   const [replyTargetId, setReplyTargetId] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
-  const [accessToken, setAccessToken] = useState(() => window.localStorage.getItem(ACCESS_TOKEN_KEY) || '');
-  const [tokenDraft, setTokenDraft] = useState(() => window.localStorage.getItem(ACCESS_TOKEN_KEY) || '');
+  const [accessToken, setAccessToken] = useState(
+    () => window.localStorage.getItem(ACCESS_TOKEN_KEY) || window.localStorage.getItem(LEGACY_ACCESS_TOKEN_KEY) || ''
+  );
+  const [tokenDraft, setTokenDraft] = useState(
+    () => window.localStorage.getItem(ACCESS_TOKEN_KEY) || window.localStorage.getItem(LEGACY_ACCESS_TOKEN_KEY) || ''
+  );
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const selectedIdRef = useRef('');
@@ -529,8 +534,10 @@ export function App() {
 
       if (nextToken) {
         window.localStorage.setItem(ACCESS_TOKEN_KEY, nextToken);
+        window.localStorage.removeItem(LEGACY_ACCESS_TOKEN_KEY);
       } else {
         window.localStorage.removeItem(ACCESS_TOKEN_KEY);
+        window.localStorage.removeItem(LEGACY_ACCESS_TOKEN_KEY);
       }
 
       setAccessToken(nextToken);
@@ -541,6 +548,7 @@ export function App() {
 
   const clearAccessToken = useCallback(() => {
     window.localStorage.removeItem(ACCESS_TOKEN_KEY);
+    window.localStorage.removeItem(LEGACY_ACCESS_TOKEN_KEY);
     setAccessToken('');
     setTokenDraft('');
     setNotice('Access token cleared.');
@@ -755,15 +763,15 @@ export function App() {
             <DotFilledIcon className="brand-dot" />
             <Box minWidth="0">
               <Heading as="h1" size="4" truncate>
-                Prompt Router
+                Pro Prompt Bridge
               </Heading>
               <Text color="gray" size="1">
-                Local agent handoff console
+                Local GPT Pro handoff console
               </Text>
             </Box>
           </Flex>
 
-          <Flex align="center" gap="3">
+          <Flex align="center" className="header-actions" gap="3">
             <AuthControl
               accessToken={accessToken}
               onClear={clearAccessToken}

@@ -167,3 +167,39 @@ test('requests include text attachments in the handoff and accept routed replies
     }
   }
 });
+
+test('server defaults to loopback binding', async (t) => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'prompt-router-loopback-'));
+  const previousHost = process.env.PROMPT_ROUTER_HOST;
+  const previousNodeHost = process.env.HOST;
+
+  delete process.env.PROMPT_ROUTER_HOST;
+  delete process.env.HOST;
+
+  const { host, server } = await startServer({
+    dataDir: tempDir,
+    port: 0
+  });
+
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    await rm(tempDir, { force: true, recursive: true });
+
+    if (previousHost === undefined) {
+      delete process.env.PROMPT_ROUTER_HOST;
+    } else {
+      process.env.PROMPT_ROUTER_HOST = previousHost;
+    }
+
+    if (previousNodeHost === undefined) {
+      delete process.env.HOST;
+    } else {
+      process.env.HOST = previousNodeHost;
+    }
+  });
+
+  const address = server.address();
+  assert(address && typeof address === 'object');
+  assert.equal(host, '127.0.0.1');
+  assert.equal(address.address, '127.0.0.1');
+});
