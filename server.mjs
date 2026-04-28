@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -164,6 +164,14 @@ function getAllowedHosts() {
   ]);
 }
 
+function getAccessToken() {
+  return process.env.PROMPT_ROUTER_ACCESS_TOKEN || process.env.PROMPT_ROUTER_TOKEN || '';
+}
+
+function isLoopbackHost(host) {
+  return LOOPBACK_HOSTS.has(normalizeHost(host));
+}
+
 function assertAllowedHost(req) {
   const host = normalizeHost(req.headers.host || '');
 
@@ -172,6 +180,44 @@ function assertAllowedHost(req) {
   }
 
   throw new HttpError(403, `Host "${host}" is not allowed.`);
+}
+
+function getBearerToken(req) {
+  const authorization = req.headers.authorization || '';
+  const match = authorization.match(/^Bearer\s+(.+)$/i);
+
+  if (match) {
+    return match[1].trim();
+  }
+
+  const headerToken = req.headers['x-prompt-router-token'];
+  return Array.isArray(headerToken) ? headerToken[0] : headerToken || '';
+}
+
+function assertApiAccess(req) {
+  if (isLoopbackHost(req.headers.host || '')) {
+    return;
+  }
+
+  const accessToken = getAccessToken();
+
+  if (!accessToken) {
+    throw new HttpError(403, 'PROMPT_ROUTER_ACCESS_TOKEN must be set before exposing non-loopback hosts.');
+  }
+
+  const suppliedToken = getBearerToken(req);
+
+  if (!suppliedToken || suppliedToken !== accessToken) {
+    throw new HttpError(401, 'A valid prompt router access token is required.');
+  }
+}
+
+function assertJsonRequest(req) {
+  const contentType = String(req.headers['content-type'] || '').toLowerCase();
+
+  if (!contentType.startsWith('application/json')) {
+    throw new HttpError(415, 'API writes require Content-Type: application/json.');
+  }
 }
 
 function nowIso() {
@@ -194,8 +240,23 @@ function readJson(filePath, fallback) {
   try {
     return JSON.parse(readFileSync(filePath, 'utf8'));
   } catch {
-    return fallback;
+    throw new Error(`${filePath} contains invalid JSON.`);
   }
+}
+
+function stripOriginalPaths(state) {
+  let changed = false;
+
+  for (const request of state.requests || []) {
+    for (const file of request.files || []) {
+      if (Object.hasOwn(file, 'originalPath')) {
+        delete file.originalPath;
+        changed = true;
+      }
+    }
+  }
+
+  return changed;
 }
 
 function sanitizeFilename(name) {
@@ -296,7 +357,6 @@ function serializeRequest(request) {
       id: file.id,
       mediaType: file.mediaType,
       name: file.name,
-      originalPath: file.originalPath,
       preview: file.preview,
       size: file.size,
       sizeLabel: formatBytes(file.size),
@@ -318,9 +378,6 @@ function serializeRequest(request) {
 function respondJson(res, statusCode, payload) {
   const json = JSON.stringify(payload, null, 2);
   res.writeHead(statusCode, {
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    'Access-Control-Allow-Origin': '*',
     'Content-Length': Buffer.byteLength(json),
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store'
@@ -330,9 +387,6 @@ function respondJson(res, statusCode, payload) {
 
 function respondText(res, statusCode, body, headers = {}) {
   res.writeHead(statusCode, {
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    'Access-Control-Allow-Origin': '*',
     'Cache-Control': 'no-store',
     'Content-Length': Buffer.byteLength(body),
     'Content-Type': 'text/plain; charset=utf-8',
@@ -344,9 +398,6 @@ function respondText(res, statusCode, body, headers = {}) {
 function streamFile(res, filePath, headers = {}, headOnly = false) {
   const stats = statSync(filePath);
   res.writeHead(200, {
-    'Access-Control-Allow-Headers': 'Content-Type',
-    'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    'Access-Control-Allow-Origin': '*',
     'Cache-Control': 'no-store',
     'Content-Length': stats.size,
     ...headers
@@ -402,9 +453,16 @@ function createStore(dataDir) {
   const state = {
     requests: Array.isArray(initial.requests) ? initial.requests : []
   };
+  const stateWasSanitized = stripOriginalPaths(state);
 
   function persist() {
-    writeFileSync(storePath, JSON.stringify(state, null, 2));
+    const tempPath = `${storePath}.${process.pid}.${Date.now()}.tmp`;
+    writeFileSync(tempPath, JSON.stringify(state, null, 2));
+    renameSync(tempPath, storePath);
+  }
+
+  if (stateWasSanitized) {
+    persist();
   }
 
   function getRequest(requestId) {
@@ -454,10 +512,15 @@ function createStore(dataDir) {
 
     let buffer;
     let name;
-    let originalPath = null;
-
     if (typeof entry.path === 'string' && entry.path.trim()) {
-      originalPath = path.resolve(entry.path.trim());
+      if (!['1', 'true'].includes(String(process.env.PROMPT_ROUTER_ALLOW_FILE_PATHS || '').toLowerCase())) {
+        throw new HttpError(
+          400,
+          'Server-side file path reads are disabled. Send "content" or "base64Content" instead.'
+        );
+      }
+
+      const originalPath = path.resolve(entry.path.trim());
       buffer = readFileSync(originalPath);
       name = entry.name || entry.label || path.basename(originalPath);
     } else if (typeof entry.content === 'string') {
@@ -484,7 +547,6 @@ function createStore(dataDir) {
       id: fileId,
       mediaType,
       name: safeName,
-      originalPath,
       preview,
       size: buffer.length,
       storedName,
@@ -536,7 +598,13 @@ function createStore(dataDir) {
     }
 
     const detected = parseRoutingMarker(body);
-    const requestId = payload.requestId || detected?.requestId;
+    const explicitRequestId = typeof payload.requestId === 'string' ? payload.requestId.trim() : '';
+
+    if (detected && explicitRequestId && explicitRequestId !== detected.requestId) {
+      throw new HttpError(409, 'Reply marker does not match the selected request.');
+    }
+
+    const requestId = detected?.requestId || explicitRequestId;
 
     if (!requestId) {
       throw new HttpError(400, 'Reply routing is missing. Select a request or include a routing marker.');
@@ -628,10 +696,21 @@ function createStore(dataDir) {
 }
 
 function serveStaticAsset(reqPath, res, headOnly = false) {
-  const relativePath = reqPath === '/' ? 'index.html' : reqPath.replace(/^\/+/, '');
-  const filePath = path.join(PUBLIC_DIR, relativePath);
+  let relativePath;
 
-  if (!filePath.startsWith(PUBLIC_DIR) || !existsSync(filePath)) {
+  try {
+    relativePath = decodeURIComponent(reqPath === '/' ? 'index.html' : reqPath.replace(/^\/+/, ''));
+  } catch {
+    return false;
+  }
+
+  const filePath = path.resolve(PUBLIC_DIR, relativePath);
+
+  if ((filePath !== PUBLIC_DIR && !filePath.startsWith(`${PUBLIC_DIR}${path.sep}`)) || !existsSync(filePath)) {
+    return false;
+  }
+
+  if (!statSync(filePath).isFile()) {
     return false;
   }
 
@@ -660,20 +739,21 @@ async function handleRequest(req, res, store) {
 
   if (req.method === 'OPTIONS') {
     res.writeHead(204, {
-      'Access-Control-Allow-Headers': 'Content-Type',
-      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-      'Access-Control-Allow-Origin': '*'
+      Allow: 'GET,POST,OPTIONS'
     });
     res.end();
     return;
   }
 
   if (req.method === 'GET' && pathname === '/api/requests') {
+    assertApiAccess(req);
     respondJson(res, 200, store.listRequests());
     return;
   }
 
   if (req.method === 'POST' && pathname === '/api/requests') {
+    assertApiAccess(req);
+    assertJsonRequest(req);
     const payload = await readJsonBody(req);
     const request = store.createRequest(payload);
     respondJson(res, 201, store.serializeRequest(request));
@@ -681,6 +761,8 @@ async function handleRequest(req, res, store) {
   }
 
   if (req.method === 'POST' && pathname === '/api/replies') {
+    assertApiAccess(req);
+    assertJsonRequest(req);
     const payload = await readJsonBody(req);
     const { request, reply } = store.addReply(payload);
     respondJson(res, 201, {
@@ -693,6 +775,7 @@ async function handleRequest(req, res, store) {
   const requestMatch = pathname.match(/^\/api\/requests\/([^/]+)$/);
 
   if (req.method === 'GET' && requestMatch) {
+    assertApiAccess(req);
     const requestId = decodeURIComponent(requestMatch[1]);
     const request = store.getRequest(requestId);
 
@@ -707,6 +790,7 @@ async function handleRequest(req, res, store) {
   const handoffMatch = pathname.match(/^\/api\/requests\/([^/]+)\/handoff\.txt$/);
 
   if (req.method === 'GET' && handoffMatch) {
+    assertApiAccess(req);
     const requestId = decodeURIComponent(handoffMatch[1]);
     const handoff = store.buildHandoffText(requestId);
     const safeName = sanitizeFilename(`${requestId}-handoff.txt`);
@@ -719,6 +803,7 @@ async function handleRequest(req, res, store) {
   const rawFileMatch = pathname.match(/^\/api\/requests\/([^/]+)\/files\/([^/]+)\/raw$/);
 
   if (req.method === 'GET' && rawFileMatch) {
+    assertApiAccess(req);
     const requestId = decodeURIComponent(rawFileMatch[1]);
     const fileId = decodeURIComponent(rawFileMatch[2]);
     const result = store.getFile(requestId, fileId);
@@ -737,6 +822,7 @@ async function handleRequest(req, res, store) {
   const textFileMatch = pathname.match(/^\/api\/requests\/([^/]+)\/files\/([^/]+)\/text$/);
 
   if (req.method === 'GET' && textFileMatch) {
+    assertApiAccess(req);
     const requestId = decodeURIComponent(textFileMatch[1]);
     const fileId = decodeURIComponent(textFileMatch[2]);
     const result = store.getFile(requestId, fileId);

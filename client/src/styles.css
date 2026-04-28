@@ -33,6 +33,7 @@ body {
 }
 
 button,
+input,
 textarea {
   font-family: inherit;
 }
@@ -80,6 +81,30 @@ code {
   height: 28px;
   color: var(--accent);
   flex: 0 0 auto;
+}
+
+.auth-form {
+  display: grid;
+  grid-template-columns: minmax(120px, 180px) auto auto;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.auth-input {
+  width: 100%;
+  height: 30px;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.9);
+  color: var(--ink);
+  padding: 0 0.55rem;
+}
+
+.auth-input:focus {
+  border-color: var(--accent);
+  outline: 2px solid rgba(15, 118, 110, 0.16);
+  outline-offset: 0;
 }
 
 .app-grid {

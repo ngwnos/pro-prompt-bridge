@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import path from 'node:path';
 
 function usage() {
   console.error(`Usage:
@@ -7,7 +8,8 @@ function usage() {
   node cli.mjs latest-reply REQUEST_ID
 
 Environment:
-  PROMPT_ROUTER_BASE_URL  Default: http://127.0.0.1:4310`);
+  PROMPT_ROUTER_BASE_URL      Default: http://127.0.0.1:4310
+  PROMPT_ROUTER_ACCESS_TOKEN  Optional bearer token for non-loopback hosts`);
 }
 
 function parseArgs(argv) {
@@ -60,12 +62,14 @@ function parseArgs(argv) {
 }
 
 async function requestJson(baseUrl, pathname, init = {}) {
+  const accessToken = process.env.PROMPT_ROUTER_ACCESS_TOKEN || process.env.PROMPT_ROUTER_TOKEN || '';
   const response = await fetch(new URL(pathname, baseUrl), {
+    ...init,
     headers: {
       'Content-Type': 'application/json',
+      ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
       ...(init.headers || {})
-    },
-    ...init
+    }
   });
 
   const text = await response.text();
@@ -92,7 +96,10 @@ function buildSendPayload(options) {
 
   return {
     agent: options.agent || 'local-agent',
-    files: (options.file || []).map((filePath) => ({ path: filePath })),
+    files: (options.file || []).map((filePath) => ({
+      base64Content: readFileSync(filePath).toString('base64'),
+      name: path.basename(filePath)
+    })),
     prompt,
     title: options.title || ''
   };

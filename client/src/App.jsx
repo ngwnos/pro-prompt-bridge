@@ -26,14 +26,21 @@ import {
 
 const ROUTING_REGEX = /\[PROMPT_ROUTER_REPLY\s+request_id=([A-Za-z0-9_-]+)\s*\]/;
 const REPLY_SOURCE = 'GPT-5.5 Pro';
+const ACCESS_TOKEN_KEY = 'prompt-router-access-token';
+
+function authHeaders(accessToken) {
+  return accessToken ? { Authorization: `Bearer ${accessToken}` } : {};
+}
 
 async function fetchJson(url, options = {}) {
+  const { accessToken = '', headers = {}, ...fetchOptions } = options;
   const response = await fetch(url, {
     headers: {
       'Content-Type': 'application/json',
-      ...(options.headers || {})
+      ...authHeaders(accessToken),
+      ...headers
     },
-    ...options
+    ...fetchOptions
   });
 
   const text = await response.text();
@@ -44,6 +51,38 @@ async function fetchJson(url, options = {}) {
   }
 
   return payload;
+}
+
+async function fetchText(url, accessToken) {
+  const response = await fetch(url, {
+    headers: authHeaders(accessToken)
+  });
+
+  if (!response.ok) {
+    throw new Error(`Request failed with status ${response.status}`);
+  }
+
+  return response.text();
+}
+
+async function downloadWithAuth(url, filename, accessToken) {
+  const response = await fetch(url, {
+    headers: authHeaders(accessToken)
+  });
+
+  if (!response.ok) {
+    throw new Error(`Request failed with status ${response.status}`);
+  }
+
+  const blob = await response.blob();
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(objectUrl);
 }
 
 async function copyText(value) {
@@ -112,6 +151,30 @@ function EmptyPane({ title, detail }) {
         {detail}
       </Text>
     </div>
+  );
+}
+
+function AuthControl({ accessToken, tokenDraft, onClear, onSave, onTokenDraftChange }) {
+  return (
+    <form className="auth-form" onSubmit={onSave}>
+      <input
+        aria-label="Access token"
+        autoComplete="off"
+        className="auth-input"
+        onChange={(event) => onTokenDraftChange(event.target.value)}
+        placeholder="Access token"
+        type="password"
+        value={tokenDraft}
+      />
+      <Button size="1" type="submit" variant="soft">
+        Save
+      </Button>
+      {accessToken ? (
+        <Button onClick={onClear} size="1" type="button" variant="ghost">
+          Clear
+        </Button>
+      ) : null}
+    </form>
   );
 }
 
@@ -240,7 +303,7 @@ function ReplyPane({ request }) {
   );
 }
 
-function AttachmentList({ files, onCopyFile }) {
+function AttachmentList({ files, onCopyFile, onDownloadFile }) {
   if (!files.length) {
     return (
       <Text color="gray" size="2">
@@ -274,10 +337,8 @@ function AttachmentList({ files, onCopyFile }) {
               </Tooltip>
             ) : null}
             <Tooltip content="Download attachment">
-              <IconButton asChild aria-label={`Download ${file.name}`} size="1" variant="soft">
-                <a download={file.name} href={file.downloadUrl}>
-                  <DownloadIcon />
-                </a>
+              <IconButton aria-label={`Download ${file.name}`} onClick={() => onDownloadFile(file)} size="1" type="button" variant="soft">
+                <DownloadIcon />
               </IconButton>
             </Tooltip>
           </Flex>
@@ -298,6 +359,8 @@ function ActionPanel({
   onCopyFile,
   onCopyHandoff,
   onCopyPrompt,
+  onDownloadFile,
+  onDownloadHandoff,
   onReplyBodyChange,
   onReplyTargetChange,
   onSubmitReply
@@ -353,11 +416,9 @@ function ActionPanel({
                 <ClipboardCopyIcon />
                 Prompt
               </Button>
-              <Button asChild type="button" variant="soft">
-                <a download={`${currentRequest.id}-handoff.txt`} href={currentRequest.handoffUrl}>
-                  <DownloadIcon />
-                  File
-                </a>
+              <Button onClick={onDownloadHandoff} type="button" variant="soft">
+                <DownloadIcon />
+                File
               </Button>
             </div>
 
@@ -372,7 +433,7 @@ function ActionPanel({
               </Badge>
             </Flex>
             <ScrollArea className="attachment-scroll" scrollbars="vertical" type="auto">
-              <AttachmentList files={currentRequest.files} onCopyFile={onCopyFile} />
+              <AttachmentList files={currentRequest.files} onCopyFile={onCopyFile} onDownloadFile={onDownloadFile} />
             </ScrollArea>
           </>
         ) : (
@@ -447,6 +508,8 @@ export function App() {
   const [replyTargetId, setReplyTargetId] = useState('');
   const [statusMessage, setStatusMessage] = useState('');
   const [errorMessage, setErrorMessage] = useState('');
+  const [accessToken, setAccessToken] = useState(() => window.localStorage.getItem(ACCESS_TOKEN_KEY) || '');
+  const [tokenDraft, setTokenDraft] = useState(() => window.localStorage.getItem(ACCESS_TOKEN_KEY) || '');
   const [loading, setLoading] = useState(false);
   const [sending, setSending] = useState(false);
   const selectedIdRef = useRef('');
@@ -459,18 +522,42 @@ export function App() {
     noticeTimeoutRef.current = window.setTimeout(() => setStatusMessage(''), 3000);
   }, []);
 
+  const saveAccessToken = useCallback(
+    (event) => {
+      event.preventDefault();
+      const nextToken = tokenDraft.trim();
+
+      if (nextToken) {
+        window.localStorage.setItem(ACCESS_TOKEN_KEY, nextToken);
+      } else {
+        window.localStorage.removeItem(ACCESS_TOKEN_KEY);
+      }
+
+      setAccessToken(nextToken);
+      setNotice(nextToken ? 'Access token saved.' : 'Access token cleared.');
+    },
+    [setNotice, tokenDraft]
+  );
+
+  const clearAccessToken = useCallback(() => {
+    window.localStorage.removeItem(ACCESS_TOKEN_KEY);
+    setAccessToken('');
+    setTokenDraft('');
+    setNotice('Access token cleared.');
+  }, [setNotice]);
+
   const refresh = useCallback(async (options = {}) => {
     const keepSelection = options.keepSelection ?? true;
     const sequence = ++refreshSeqRef.current;
 
     setLoading(true);
     try {
-      const nextRequests = await fetchJson('/api/requests');
+      const nextRequests = await fetchJson('/api/requests', { accessToken });
       const requestedId = keepSelection ? selectedIdRef.current : '';
       const nextSelectedId =
         requestedId && nextRequests.some((request) => request.id === requestedId) ? requestedId : nextRequests[0]?.id || '';
 
-      const nextCurrentRequest = nextSelectedId ? await fetchJson(`/api/requests/${nextSelectedId}`) : null;
+      const nextCurrentRequest = nextSelectedId ? await fetchJson(`/api/requests/${nextSelectedId}`, { accessToken }) : null;
 
       if (sequence !== refreshSeqRef.current) {
         return;
@@ -499,7 +586,7 @@ export function App() {
         setLoading(false);
       }
     }
-  }, []);
+  }, [accessToken]);
 
   useEffect(() => {
     refresh({ keepSelection: true });
@@ -518,7 +605,7 @@ export function App() {
     setLoading(true);
 
     try {
-      const request = await fetchJson(`/api/requests/${requestId}`);
+      const request = await fetchJson(`/api/requests/${requestId}`, { accessToken });
       setCurrentRequest(request);
       setErrorMessage('');
     } catch (error) {
@@ -526,7 +613,7 @@ export function App() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [accessToken]);
 
   const routeMessage = useMemo(() => {
     const match = replyBody.match(ROUTING_REGEX);
@@ -569,18 +656,51 @@ export function App() {
       return;
     }
 
-    const handoff = await fetch(currentRequest.handoffUrl).then((response) => response.text());
-    await copyText(handoff);
-    setNotice(`Copied handoff for ${currentRequest.title}.`);
-  }, [currentRequest, setNotice]);
+    try {
+      const handoff = await fetchText(currentRequest.handoffUrl, accessToken);
+      await copyText(handoff);
+      setNotice(`Copied handoff for ${currentRequest.title}.`);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Unexpected error.');
+    }
+  }, [accessToken, currentRequest, setNotice]);
+
+  const downloadHandoff = useCallback(async () => {
+    if (!currentRequest) {
+      return;
+    }
+
+    try {
+      await downloadWithAuth(currentRequest.handoffUrl, `${currentRequest.id}-handoff.txt`, accessToken);
+      setNotice(`Downloaded handoff for ${currentRequest.title}.`);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Unexpected error.');
+    }
+  }, [accessToken, currentRequest, setNotice]);
 
   const copyFile = useCallback(
     async (file) => {
-      const text = await fetch(file.textUrl).then((response) => response.text());
-      await copyText(text);
-      setNotice(`Copied ${file.name}.`);
+      try {
+        const text = await fetchText(file.textUrl, accessToken);
+        await copyText(text);
+        setNotice(`Copied ${file.name}.`);
+      } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : 'Unexpected error.');
+      }
     },
-    [setNotice]
+    [accessToken, setNotice]
+  );
+
+  const downloadFile = useCallback(
+    async (file) => {
+      try {
+        await downloadWithAuth(file.downloadUrl, file.name, accessToken);
+        setNotice(`Downloaded ${file.name}.`);
+      } catch (error) {
+        setErrorMessage(error instanceof Error ? error.message : 'Unexpected error.');
+      }
+    },
+    [accessToken, setNotice]
   );
 
   const submitReply = useCallback(
@@ -603,6 +723,7 @@ export function App() {
 
       try {
         await fetchJson('/api/replies', {
+          accessToken,
           body: JSON.stringify({
             body: replyBody,
             requestId,
@@ -623,7 +744,7 @@ export function App() {
         setSending(false);
       }
     },
-    [refresh, replyBody, replyTargetId, requests, selectedId, setNotice]
+    [accessToken, refresh, replyBody, replyTargetId, requests, selectedId, setNotice]
   );
 
   return (
@@ -643,6 +764,13 @@ export function App() {
           </Flex>
 
           <Flex align="center" gap="3">
+            <AuthControl
+              accessToken={accessToken}
+              onClear={clearAccessToken}
+              onSave={saveAccessToken}
+              onTokenDraftChange={setTokenDraft}
+              tokenDraft={tokenDraft}
+            />
             {errorMessage ? (
               <Badge color="red" radius="full" variant="soft">
                 {errorMessage}
@@ -671,6 +799,8 @@ export function App() {
             onCopyFile={copyFile}
             onCopyHandoff={copyHandoff}
             onCopyPrompt={copyPrompt}
+            onDownloadFile={downloadFile}
+            onDownloadHandoff={downloadHandoff}
             onReplyBodyChange={setReplyBody}
             onReplyTargetChange={setReplyTargetId}
             onSubmitReply={submitReply}

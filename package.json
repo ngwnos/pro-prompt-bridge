@@ -5,7 +5,7 @@
   "license": "MIT",
   "type": "module",
   "scripts": {
-    "build": "vite build",
+    "build": "vite build && node scripts/trim-built-assets.mjs",
     "dev": "vite --host 0.0.0.0",
     "start": "node server.mjs",
     "check": "npm run build && node --check server.mjs && node --check cli.mjs && node --test test/*.test.mjs"

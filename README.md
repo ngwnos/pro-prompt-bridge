@@ -26,6 +26,8 @@ The production server serves the static UI from `./public`. Frontend source live
 
 For host-specific settings, copy `.env.example` to `.env.local` and edit it there. `.env.local` is ignored by git. Put public tunnel domains or other allowed hosts in `PROMPT_ROUTER_ALLOWED_HOSTS` and `VITE_ALLOWED_HOSTS`, not in tracked source files.
 
+If the server is reachable through a non-loopback host, set `PROMPT_ROUTER_ACCESS_TOKEN`. The browser UI stores that token locally and sends it as a bearer token for API calls. Same-origin browser access does not need CORS, so the API does not emit permissive CORS headers. Write endpoints reject non-JSON requests to avoid simple browser POSTs against a local loopback server.
+
 ## Development
 
 Run the API server and Vite UI separately:
@@ -48,6 +50,8 @@ node cli.mjs send \
   --prompt-file /tmp/prompt.txt \
   --file /path/to/project/context.md
 ```
+
+For non-loopback hosts, set `PROMPT_ROUTER_ACCESS_TOKEN` in the agent environment so the CLI can authenticate.
 
 Fetch the full request:
 
@@ -73,11 +77,13 @@ curl -X POST http://127.0.0.1:4310/api/requests \
     "title": "Ask GPT Pro for a rewrite",
     "prompt": "Rewrite the attached text and preserve meaning.",
     "files": [
-      { "path": "/path/to/project/context.md" },
+      { "name": "context.md", "content": "Inline text context." },
       { "name": "notes.txt", "content": "Extra inline context." }
     ]
   }'
 ```
+
+The HTTP API does not read server-side file paths by default. Use the CLI `--file` option, `content`, or `base64Content` instead. If you are running a trusted local-only instance and need legacy path reads, set `PROMPT_ROUTER_ALLOW_FILE_PATHS=1`.
 
 The response includes:
 
